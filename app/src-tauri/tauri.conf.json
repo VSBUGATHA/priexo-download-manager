@@ -1,0 +1,114 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Priexo Download Manager",
+  "mainBinaryName": "priexo",
+  "version": "1.0.0",
+  "identifier": "dev.priexo.manager",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "macOSPrivateApi": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Priexo Download Manager",
+        "url": "index.html",
+        "width": 1320,
+        "height": 820,
+        "minWidth": 760,
+        "minHeight": 480,
+        "center": true,
+        "decorations": false,
+        "transparent": true,
+        "visible": false,
+        "shadow": true,
+        "dragDropEnabled": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "publisher": "Priexo Download Manager",
+    "copyright": "Copyright (c) 2026 Jan Sechovec and Prism contributors",
+    "category": "Utility",
+    "shortDescription": "Fast multi-connection download manager",
+    "longDescription": "Priexo Download Manager is a fast multi-segment download manager with browser integration, video downloading, queues, a scheduler and a site grabber.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": [
+      "binaries/prism-native-host"
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "torrent"
+        ],
+        "name": "BitTorrent file",
+        "description": "BitTorrent metadata file",
+        "mimeType": "application/x-bittorrent",
+        "role": "Viewer"
+      }
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "../../packaging/windows/installer-hooks.nsh",
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "fragmentPaths": [
+          "../../packaging/windows/native-host.wxs"
+        ],
+        "componentRefs": [
+          "PrismNativeHostRegistration"
+        ]
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "ffmpeg"
+        ],
+        "files": {},
+        "desktopTemplate": "../../packaging/linux/prism.desktop",
+        "postInstallScript": "../../packaging/linux/postinst.sh",
+        "preRemoveScript": "../../packaging/linux/prerm.sh"
+      },
+      "rpm": {
+        "depends": [
+          "/usr/bin/ffmpeg"
+        ],
+        "desktopTemplate": "../../packaging/linux/prism.desktop",
+        "postInstallScript": "../../packaging/linux/postinst.sh",
+        "preRemoveScript": "../../packaging/linux/prerm.sh"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "entitlements": "../../packaging/macos/entitlements.plist",
+      "signingIdentity": "-"
+    },
+    "resources": {
+      "../../offline-extension/": "extension/"
+    }
+  }
+}
