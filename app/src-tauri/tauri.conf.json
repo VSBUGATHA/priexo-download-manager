@@ -40,7 +40,7 @@
       "nsis"
     ],
     "publisher": "Priexo Download Manager",
-    "copyright": "Copyright (c) 2026 Jan Sechovec and Prism contributors",
+    "copyright": "Copyright (c) 2026 Jan Sechovec and Priexo contributors",
     "category": "Utility",
     "shortDescription": "Fast multi-connection download manager",
     "longDescription": "Priexo Download Manager is a fast multi-segment download manager with browser integration, video downloading, queues, a scheduler and a site grabber.",
@@ -52,7 +52,7 @@
       "icons/icon.ico"
     ],
     "externalBin": [
-      "binaries/prism-native-host"
+      "binaries/priexo-native-host"
     ],
     "fileAssociations": [
       {
@@ -76,7 +76,7 @@
           "../../packaging/windows/native-host.wxs"
         ],
         "componentRefs": [
-          "PrismNativeHostRegistration"
+          "PriexoNativeHostRegistration"
         ]
       }
     },
@@ -86,7 +86,7 @@
           "ffmpeg"
         ],
         "files": {},
-        "desktopTemplate": "../../packaging/linux/prism.desktop",
+        "desktopTemplate": "../../packaging/linux/priexo.desktop",
         "postInstallScript": "../../packaging/linux/postinst.sh",
         "preRemoveScript": "../../packaging/linux/prerm.sh"
       },
@@ -94,7 +94,7 @@
         "depends": [
           "/usr/bin/ffmpeg"
         ],
-        "desktopTemplate": "../../packaging/linux/prism.desktop",
+        "desktopTemplate": "../../packaging/linux/priexo.desktop",
         "postInstallScript": "../../packaging/linux/postinst.sh",
         "preRemoveScript": "../../packaging/linux/prerm.sh"
       },
