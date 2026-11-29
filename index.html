@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Prexo Download Manager — Multi-Network &amp; Universal Video Downloader</title>
+  <meta name="description" content="Prexo (Priexo) Download Manager: open-source Rust + Tauri download manager that combines Wi-Fi, mobile data, and Ethernet into unified speed and downloads video from YouTube and 1,800+ sites." />
+  <link rel="icon" href="app-icon-256.png" type="image/png" />
+  <style>
+    :root {
+      --bg: #07090f;
+      --bg-elev: rgba(17, 22, 34, 0.72);
+      --bg-card: rgba(20, 27, 42, 0.78);
+      --border: rgba(255, 255, 255, 0.11);
+      --text: #f3f6fc;
+      --muted: #9aa7c0;
+      --accent: #6366f1;
+      --teal: #14b8a6;
+      --amber: #f59e0b;
+      --indigo: #818cf8;
+      --pink: #ec4899;
+      --green: #22c55e;
+      --shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      --radius: 20px;
+    }
+
+    html[data-theme="light"] {
+      --bg: #f4f6fb;
+      --bg-elev: rgba(255, 255, 255, 0.84);
+      --bg-card: rgba(255, 255, 255, 0.92);
+      --border: rgba(15, 23, 42, 0.1);
+      --text: #0f172a;
+      --muted: #475569;
+      --shadow: 0 20px 50px rgba(15, 23, 42, 0.1);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background:
+        radial-gradient(1200px 600px at 15% -10%, rgba(99, 102, 241, 0.24), transparent 60%),
+        radial-gradient(900px 500px at 85% 5%, rgba(20, 184, 166, 0.2), transparent 60%),
+        radial-gradient(800px 500px at 50% 95%, rgba(245, 158, 11, 0.12), transparent 65%),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+      min-height: 100vh;
+    }
+
+    a { color: inherit; text-decoration: none; }
+
+    .container {
+      max-width: 1160px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Top Nav */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      backdrop-filter: blur(18px);
+      background: var(--bg-elev);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 68px;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-weight: 700;
+      font-size: 1.05rem;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-badge {
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.15);
+      color: var(--green);
+      border: 1px solid rgba(34, 197, 94, 0.3);
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      font-size: 0.92rem;
+      color: var(--muted);
+    }
+
+    .nav-links a:hover { color: var(--text); }
+
+    .nav-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-weight: 600;
+      font-size: 0.92rem;
+      border: 1px solid var(--border);
+      background: var(--bg-card);
+      color: var(--text);
+      cursor: pointer;
+      transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+    }
+
+    .btn:hover { transform: translateY(-1px); border-color: rgba(129, 140, 248, 0.55); }
+
+    .btn-primary {
+      background: linear-gradient(135deg, #6366f1, #14b8a6);
+      color: #fff;
+      border: none;
+      box-shadow: 0 10px 28px rgba(99, 102, 241, 0.32);
+    }
+
+    .btn-primary:hover { filter: brightness(1.06); }
+
+    .icon-btn {
+      padding: 8px 12px;
+      font-size: 0.85rem;
+    }
+
+    /* Slide Navigation Bar */
+    .deck-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 24px 0 8px;
+      padding: 10px 16px;
+      border-radius: 14px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+    }
+
+    .slide-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .slide-pill {
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--muted);
+      border: 1px solid transparent;
+      background: transparent;
+      cursor: pointer;
+    }
+
+    .slide-pill.active, .slide-pill:hover {
+      color: var(--text);
+      background: rgba(99, 102, 241, 0.16);
+      border-color: rgba(99, 102, 241, 0.4);
+    }
+
+    .deck-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+
+    /* Presentation Sections */
+    section.slide {
+      padding: 46px 0;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 36px;
+      align-items: center;
+      padding: 36px 0 24px;
+    }
+
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--indigo);
+      background: rgba(99, 102, 241, 0.13);
+      border: 1px solid rgba(99, 102, 241, 0.32);
+      margin-bottom: 16px;
+    }
+
+    h1 {
+      margin: 0 0 16px;
+      font-size: clamp(2.2rem, 4.4vw, 3.6rem);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+    }
+
+    .grad-text {
+      background: linear-gradient(120deg, #818cf8, #14b8a6, #f59e0b);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+
+    .lead {
+      font-size: 1.12rem;
+      color: var(--muted);
+      max-width: 60ch;
+      margin: 0 0 26px;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 22px;
+    }
+
+    .meta-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+      font-size: 0.86rem;
+      color: var(--muted);
+    }
+
+    .glass-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 26px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(18px);
+    }
+
+    .hero-visual {
+      text-align: center;
+    }
+
+    .hero-visual img {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      margin-top: 14px;
+    }
+
+    .section-head {
+      margin-bottom: 26px;
+    }
+
+    .section-head h2 {
+      margin: 6px 0 8px;
+      font-size: clamp(1.6rem, 3vw, 2.35rem);
+      letter-spacing: -0.025em;
+    }
+
+    .section-head p {
+      margin: 0;
+      color: var(--muted);
+      max-width: 66ch;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 24px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 20px;
+    }
+
+    .feature-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 10px;
+    }
+
+    .dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    /* Interactive Multi-Network Simulator */
+    .sim-box {
+      display: grid;
+      grid-template-columns: 1fr 1.1fr;
+      gap: 24px;
+      align-items: stretch;
+    }
+
+    .adapter-row {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 14px 16px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      margin-bottom: 12px;
+    }
+
+    .adapter-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-weight: 600;
+    }
+
+    .adapter-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .adapter-row input[type="range"] {
+      width: 100%;
+      accent-color: #14b8a6;
+    }
+
+    .speed-readout {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .speed-big {
+      font-size: clamp(2rem, 4vw, 2.9rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .bar-stack {
+      height: 18px;
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+      background: rgba(148, 163, 184, 0.16);
+      border: 1px solid var(--border);
+      margin: 14px 0 20px;
+    }
+
+    .bar-seg {
+      height: 100%;
+      transition: width 0.25s ease;
+    }
+
+    .segment-lanes {
+      display: grid;
+      gap: 8px;
+    }
+
+    .lane {
+      display: grid;
+      grid-template-columns: 92px 1fr 78px;
+      align-items: center;
+      gap: 10px;
+      font-size: 0.82rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lane-track {
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(148, 163, 184, 0.16);
+      overflow: hidden;
+    }
+
+    .lane-fill {
+      height: 100%;
+      border-radius: 999px;
+      transition: width 0.25s ease;
+    }
+
+    /* Video Showcase */
+    .video-formats {
+      display: grid;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .format-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 14px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.025);
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+
+    .format-item.selected {
+      border-color: var(--indigo);
+      background: rgba(99, 102, 241, 0.16);
+    }
+
+    .code-block {
+      font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.84rem;
+      background: rgba(2, 6, 23, 0.65);
+      color: #e2e8f0;
+      padding: 16px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      overflow-x: auto;
+    }
+
+    html[data-theme="light"] .code-block {
+      background: #0f172a;
+    }
+
+    .screenshot-frame {
+      width: 100%;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      display: block;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 34px 0 56px;
+      color: var(--muted);
+      font-size: 0.9rem;
+      margin-top: 24px;
+    }
+
+    @media (max-width: 900px) {
+      .hero, .sim-box, .grid-2, .grid-3 { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a class="brand" href="#slide-1">
+        <svg width="30" height="30" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+          <path d="M1.5 39.5L10.6 34.7" stroke="#818cf8" stroke-width="3.2" stroke-linecap="round"/>
+          <path d="M41 31.5L61 16" stroke="#ff82a8" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="9 3.5 6 3.5 60"/>
+          <path d="M41.6 32.6L62 25" stroke="#ffc266" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="6 3.5 10 3.5 60"/>
+          <path d="M42 34L62.2 34" stroke="#3ce4b8" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="11 3.5 5 3.5 60"/>
+          <path d="M42.2 35.4L62 43" stroke="#4cc8ff" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="7 3.5 9 3.5 60"/>
+          <path d="M42 36.6L61 51.5" stroke="#a888ff" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="10 3.5 7 3.5 60"/>
+          <path d="M24.4 9.6a3 3 0 0 1 5.2 0l20.3 37.3a3 3 0 0 1-2.6 4.4H6.7a3 3 0 0 1-2.6-4.4z" fill="rgba(138,228,255,0.28)" stroke="#ffffff" stroke-width="1.9"/>
+          <path d="M24.8 18.2a2.5 2.5 0 0 1 4.4 0l13.2 24.4a2.4 2.4 0 0 1-2.1 3.6H13.7a2.4 2.4 0 0 1-2.1-3.6z" fill="rgba(255,255,255,0.18)" stroke="rgba(255,255,255,0.75)" stroke-width="1.25"/>
+          <circle cx="27" cy="36.5" r="2.8" fill="#ffffff"/>
+        </svg>
+        <span>Prexo Download Manager</span>
+        <span class="brand-badge">MIT Open Source</span>
+      </a>
+      <nav class="nav-links" aria-label="Presentation sections">
+        <a href="#slide-2">Multi-Network</a>
+        <a href="#slide-3">Video &amp; YouTube</a>
+        <a href="#slide-4">Architecture</a>
+        <a href="#slide-5">Download</a>
+      </nav>
+      <div class="nav-actions">
+        <button class="btn icon-btn" id="themeToggle" type="button" title="Toggle Light/Dark theme">Theme</button>
+        <a class="btn" href="https://github.com/VSBUGATHA/prexo-download-manager" target="_blank" rel="noopener">GitHub Repo</a>
+        <a class="btn btn-primary" href="https://github.com/VSBUGATHA/prexo-download-manager/releases/latest" target="_blank" rel="noopener">Download v1.0.0</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Presentation Slide Navigator -->
+    <div class="deck-bar" aria-label="Presentation slide controls">
+      <div class="slide-pills">
+        <button class="slide-pill active" data-target="slide-1" type="button">1 · Overview</button>
+        <button class="slide-pill" data-target="slide-2" type="button">2 · Multi-Network Aggregation</button>
+        <button class="slide-pill" data-target="slide-3" type="button">3 · Universal Video Links</button>
+        <button class="slide-pill" data-target="slide-4" type="button">4 · Engine &amp; Architecture</button>
+        <button class="slide-pill" data-target="slide-5" type="button">5 · Open-Source Release</button>
+      </div>
+      <div class="deck-controls">
+        <span id="slideCounter">Slide 1 / 5</span>
+        <button class="btn icon-btn" id="prevSlide" type="button">← Prev</button>
+        <button class="btn icon-btn" id="nextSlide" type="button">Next →</button>
+      </div>
+    </div>
+
+    <!-- Slide 1: Hero -->
+    <section class="slide" id="slide-1">
+      <div class="hero">
+        <div>
+          <div class="kicker">Open-Source Project Presentation · v1.0.0</div>
+          <h1>One Download Manager.<br><span class="grad-text">Every Network. Any Video Link.</span></h1>
+          <p class="lead">
+            <strong>Prexo Download Manager</strong> (packaged for Windows as <code>Priexo Download Manager_1.0.0_x64-setup.exe</code>)
+            unites <strong>multi-network adapter aggregation</strong> (combining Wi-Fi, mobile data, and Ethernet)
+            with <strong>universal video extraction</strong> for YouTube and 1,800+ sites—inside a fast, crash-safe Rust &amp; Tauri desktop app.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/VSBUGATHA/prexo-download-manager/releases/latest" target="_blank" rel="noopener">⬇ Download Windows Setup (v1.0.0)</a>
+            <a class="btn" href="https://github.com/VSBUGATHA/prexo-download-manager" target="_blank" rel="noopener">Explore Source on GitHub</a>
+          </div>
+          <div class="meta-strip">
+            <span>✔ MIT Open Source</span>
+            <span>✔ Up to 32 Segmented Connections</span>
+            <span>✔ Zero Ads · Zero Telemetry</span>
+          </div>
+        </div>
+        <div class="glass-card hero-visual">
+          <div class="feature-badge" style="color: var(--teal);"><span class="dot" style="background: var(--teal);"></span> Dynamic 16-to-32 Connection Engine</div>
+          <div style="font-size: 0.9rem; color: var(--muted);">Live work-stealing segments, real-time speed graph, and crash-safe resume</div>
+          <img src="details-window.png" alt="Prexo Download Manager live segmented connection monitor and speed graph" />
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 2: Interactive Multi-Network Bonding Showcase -->
+    <section class="slide" id="slide-2">
+      <div class="section-head">
+        <div class="feature-badge" style="color: var(--teal);"><span class="dot" style="background: var(--teal);"></span> Core Innovation #1 · Multi-Network Bonding</div>
+        <h2>Combine Mobile Data, Wi-Fi &amp; Ethernet Into One Unified Speed</h2>
+        <p>
+          Most download managers send every packet over a single OS default gateway. Prexo's
+          <code>NetworkMonitor</code> and <code>NetScheduler</code> discover all active adapters, bind worker sockets directly
+          to each interface (<code>IP_UNICAST_IF</code> / <code>SO_BINDTODEVICE</code> / <code>IP_BOUND_IF</code>), and pool their bandwidth simultaneously.
+        </p>
+      </div>
+
+      <div class="sim-box">
+        <div class="glass-card">
+          <h3 style="margin-top: 0;">Interactive Connection Combiner</h3>
+          <p style="font-size: 0.9rem; color: var(--muted); margin-top: 0;">
+            Toggle adapters and adjust individual link speeds to preview how Prexo aggregates bandwidth across interfaces:
+          </p>
+
+          <div class="adapter-row">
+            <div class="adapter-top">
+              <label class="adapter-left"><input type="checkbox" id="chkWifi" checked /> <span class="dot" style="background:#14b8a6"></span> Wi-Fi Adapter</label>
+              <span id="lblWifi">45 Mbps</span>
+            </div>
+            <input type="range" id="rngWifi" min="5" max="300" value="45" />
+          </div>
+
+          <div class="adapter-row">
+            <div class="adapter-top">
+              <label class="adapter-left"><input type="checkbox" id="chkMobile" checked /> <span class="dot" style="background:#818cf8"></span> Mobile Data (USB Tether / 5G)</label>
+              <span id="lblMobile">65 Mbps</span>
+            </div>
+            <input type="range" id="rngMobile" min="5" max="300" value="65" />
+          </div>
+
+          <div class="adapter-row" style="margin-bottom: 0;">
+            <div class="adapter-top">
+              <label class="adapter-left"><input type="checkbox" id="chkEth" /> <span class="dot" style="background:#f59e0b"></span> Ethernet (Wired LAN)</label>
+              <span id="lblEth">100 Mbps</span>
+            </div>
+            <input type="range" id="rngEth" min="5" max="500" value="100" />
+          </div>
+        </div>
+
+        <div class="glass-card">
+          <div class="speed-readout">
+            <div>
+              <div style="font-size: 0.85rem; color: var(--muted);">Unified Aggregate Throughput</div>
+              <div class="speed-big" id="totalMbps">110 Mbps</div>
+            </div>
+            <div style="text-align: right;">
+              <div style="font-size: 0.85rem; color: var(--muted);">Est. Transfer Speed</div>
+              <div style="font-size: 1.35rem; font-weight: 700; color: var(--teal);" id="totalMBs">13.8 MB/s</div>
+            </div>
+          </div>
+
+          <div class="bar-stack" aria-label="Combined bandwidth share">
+            <div class="bar-seg" id="barWifi" style="background:#14b8a6; width:41%"></div>
+            <div class="bar-seg" id="barMobile" style="background:#818cf8; width:59%"></div>
+            <div class="bar-seg" id="barEth" style="background:#f59e0b; width:0%"></div>
+          </div>
+
+          <div class="segment-lanes">
+            <div class="lane"><span>Wi-Fi Pool</span><div class="lane-track"><div class="lane-fill" id="laneWifi" style="background:#14b8a6;width:41%"></div></div><span id="pctWifi">41%</span></div>
+            <div class="lane"><span>Mobile Pool</span><div class="lane-track"><div class="lane-fill" id="laneMobile" style="background:#818cf8;width:59%"></div></div><span id="pctMobile">59%</span></div>
+            <div class="lane"><span>Ethernet Pool</span><div class="lane-track"><div class="lane-fill" id="laneEth" style="background:#f59e0b;width:0%"></div></div><span id="pctEth">0%</span></div>
+          </div>
+
+          <p style="font-size: 0.86rem; color: var(--muted); margin: 18px 0 0;">
+            ✔ Automatic failover: if Mobile or Wi-Fi drops, <code>NetScheduler</code> reclaims its segment immediately and continues uninterrupted on the remaining healthy adapters.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 3: Universal Video & YouTube Showcase -->
+    <section class="slide" id="slide-3">
+      <div class="section-head">
+        <div class="feature-badge" style="color: var(--amber);"><span class="dot" style="background: var(--amber);"></span> Core Innovation #2 · Universal Video Capture</div>
+        <h2>Download From Any Video Link—Including YouTube</h2>
+        <p>
+          Powered by <code>crates/prism-video</code> with managed, SHA-256-verified <code>yt-dlp</code>, <code>ffmpeg</code>, and <code>deno</code>.
+          Paste a YouTube, playlist, or streaming URL and download crisp MP4 up to 4K/8K or extract clean audio.
+        </p>
+      </div>
+
+      <div class="grid-2">
+        <div class="glass-card">
+          <img class="screenshot-frame" src="video-dialog.png" alt="Prexo video download quality picker for YouTube links" />
+        </div>
+        <div class="glass-card">
+          <h3 style="margin-top: 0;">Pick Exact Video Quality or Audio-Only</h3>
+          <p style="font-size: 0.92rem; color: var(--muted);">
+            Plain HTTP media streams are accelerated through Prexo's multi-network segmented engine (<code>Plan::Accelerated</code>) and muxed seamlessly with <code>ffmpeg</code>.
+          </p>
+          <div class="video-formats" id="formatPicker">
+            <div class="format-item selected" data-desc="4K UHD 60fps · AV1 + AAC muxed via ffmpeg · Multi-network accelerated">
+              <span><strong>2160p60 · 4K AV1</strong> (MP4)</span><span style="color:var(--teal)">Accelerated</span>
+            </div>
+            <div class="format-item" data-desc="Full HD 1080p60 · H.264 universal compatibility · Fast mux">
+              <span><strong>1080p60 · H.264</strong> (MP4)</span><span style="color:var(--indigo)">Most Compatible</span>
+            </div>
+            <div class="format-item" data-desc="Audio extraction · MP3 320 kbps with embedded metadata &amp; cover art">
+              <span><strong>Audio Only · MP3 320 kbps</strong></span><span style="color:var(--amber)">Music Mode</span>
+            </div>
+            <div class="format-item" data-desc="Playlist batching · Subtitles, chapters, and SponsorBlock segments supported">
+              <span><strong>Full Playlist + Subtitles</strong></span><span style="color:var(--pink)">Batch Queue</span>
+            </div>
+          </div>
+          <p id="formatDesc" style="margin: 14px 0 0; font-size: 0.88rem; color: var(--indigo);">
+            4K UHD 60fps · AV1 + AAC muxed via ffmpeg · Multi-network accelerated
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 4: Architecture -->
+    <section class="slide" id="slide-4">
+      <div class="section-head">
+        <div class="feature-badge" style="color: var(--indigo);"><span class="dot" style="background: var(--indigo);"></span> Modular Rust + Tauri 2 Stack</div>
+        <h2>Engineered for Reliability, Speed, and Open Inspection</h2>
+        <p>Built on a clean workspace separation so the engine, video subsystem, torrent stack, and desktop UI stay fast and testable.</p>
+      </div>
+
+      <div class="grid-3">
+        <div class="glass-card">
+          <h3 style="margin-top:0;"><code>prism-engine</code></h3>
+          <p style="color:var(--muted); font-size:0.92rem;">
+            Async Rust engine (Tokio + Rustls + Reqwest) featuring work-stealing dynamic segmentation, sparse NTFS direct writes,
+            OS-pinned multi-interface pooling (<code>network.rs</code> &amp; <code>net_pool.rs</code>), FTP/FTPS, HLS, and DASH.
+          </p>
+        </div>
+        <div class="glass-card">
+          <h3 style="margin-top:0;"><code>prism-video</code> &amp; <code>prism-torrent</code></h3>
+          <p style="color:var(--muted); font-size:0.92rem;">
+            SHA-256-verified <code>yt-dlp</code> + <code>ffmpeg</code> + <code>deno</code> pipeline for 1,800+ video sites, plus pure-Rust BitTorrent &amp; magnet support via <code>librqbit</code>.
+          </p>
+        </div>
+        <div class="glass-card">
+          <h3 style="margin-top:0;"><code>prism-core</code> &amp; Tauri 2 UI</h3>
+          <p style="color:var(--muted); font-size:0.92rem;">
+            SQLite WAL state persistence, queues, scheduler, site grabber, Hugging Face model downloads, React 19 Liquid Glass UI, and MV3 browser extension bridge.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Slide 5: Download & Open Source -->
+    <section class="slide" id="slide-5">
+      <div class="glass-card">
+        <div class="grid-2" style="align-items: center;">
+          <div>
+            <div class="feature-badge" style="color: var(--green);"><span class="dot" style="background: var(--green);"></span> MIT Open Source · v1.0.0</div>
+            <h2 style="margin: 0 0 12px;">Get Prexo Download Manager</h2>
+            <p style="color: var(--muted); margin: 0 0 18px;">
+              Download the Windows x64 installer or grab the complete clean source code archive directly from GitHub Releases.
+            </p>
+            <div class="cta-row">
+              <a class="btn btn-primary" href="https://github.com/VSBUGATHA/prexo-download-manager/releases/latest" target="_blank" rel="noopener">⬇ Download v1.0.0 Setup (.exe)</a>
+              <a class="btn" href="https://github.com/VSBUGATHA/prexo-download-manager" target="_blank" rel="noopener">View Repository on GitHub</a>
+            </div>
+          </div>
+          <div>
+            <div style="font-size: 0.85rem; color: var(--muted); margin-bottom: 8px;">Verify Windows x64 Installer SHA-256:</div>
+            <div class="code-block">File: Priexo Download Manager_1.0.0_x64-setup.exe
+Size: 13,848,668 bytes (13.8 MB)
+SHA256: E34E7A85D53545B015FBF0B15EE217A1CE64B3B30546EEE9FE2CC0C4709D9621
+
+PowerShell:
+Get-FileHash ".\Priexo Download Manager_1.0.0_x64-setup.exe" -Algorithm SHA256</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container" style="display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px;">
+      <div><strong>Prexo Download Manager</strong> · Open-Source MIT License · Built on Prism (`Jan Sechovec and Prism contributors`).</div>
+      <div><a href="https://github.com/VSBUGATHA/prexo-download-manager" target="_blank" rel="noopener">GitHub</a> · <a href="https://github.com/VSBUGATHA/prexo-download-manager/releases/latest" target="_blank" rel="noopener">Releases</a></div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var html = document.documentElement;
+      var btn = document.getElementById("themeToggle");
+      btn.addEventListener("click", function () {
+        var next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+        html.setAttribute("data-theme", next);
+      });
+
+      var ids = ["slide-1", "slide-2", "slide-3", "slide-4", "slide-5"];
+      var pills = Array.from(document.querySelectorAll(".slide-pill"));
+      var counter = document.getElementById("slideCounter");
+      var currentIdx = 0;
+
+      function goTo(idx) {
+        currentIdx = Math.max(0, Math.min(ids.length - 1, idx));
+        pills.forEach(function (p, i) { p.classList.toggle("active", i === currentIdx); });
+        counter.textContent = "Slide " + (currentIdx + 1) + " / " + ids.length;
+        var el = document.getElementById(ids[currentIdx]);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+
+      pills.forEach(function (p, i) { p.addEventListener("click", function () { goTo(i); }); });
+      document.getElementById("prevSlide").addEventListener("click", function () { goTo(currentIdx - 1); });
+      document.getElementById("nextSlide").addEventListener("click", function () { goTo(currentIdx + 1); });
+
+      var chkW = document.getElementById("chkWifi"), rngW = document.getElementById("rngWifi");
+      var chkM = document.getElementById("chkMobile"), rngM = document.getElementById("rngMobile");
+      var chkE = document.getElementById("chkEth"), rngE = document.getElementById("rngEth");
+
+      function updateSim() {
+        var w = chkW.checked ? Number(rngW.value) : 0;
+        var m = chkM.checked ? Number(rngM.value) : 0;
+        var e = chkE.checked ? Number(rngE.value) : 0;
+        document.getElementById("lblWifi").textContent = rngW.value + " Mbps" + (chkW.checked ? "" : " (off)");
+        document.getElementById("lblMobile").textContent = rngM.value + " Mbps" + (chkM.checked ? "" : " (off)");
+        document.getElementById("lblEth").textContent = rngE.value + " Mbps" + (chkE.checked ? "" : " (off)");
+
+        var total = w + m + e;
+        document.getElementById("totalMbps").textContent = total + " Mbps";
+        document.getElementById("totalMBs").textContent = (total / 8).toFixed(1) + " MB/s";
+
+        var pw = total ? Math.round((w / total) * 100) : 0;
+        var pm = total ? Math.round((m / total) * 100) : 0;
+        var pe = total ? Math.max(0, 100 - pw - pm) : 0;
+
+        ["Wifi", "Mobile", "Eth"].forEach(function (k, idx) {
+          var pct = idx === 0 ? pw : idx === 1 ? pm : pe;
+          document.getElementById("bar" + k).style.width = pct + "%";
+          document.getElementById("lane" + k).style.width = pct + "%";
+          document.getElementById("pct" + k).textContent = pct + "%";
+        });
+      }
+
+      [chkW, rngW, chkM, rngM, chkE, rngE].forEach(function (el) { el.addEventListener("input", updateSim); });
+      updateSim();
+
+      var items = Array.from(document.querySelectorAll(".format-item"));
+      var desc = document.getElementById("formatDesc");
+      items.forEach(function (item) {
+        item.addEventListener("click", function () {
+          items.forEach(function (x) { x.classList.remove("selected"); });
+          item.classList.add("selected");
+          desc.textContent = item.getAttribute("data-desc");
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
