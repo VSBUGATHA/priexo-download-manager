@@ -18,6 +18,7 @@ pub(crate) struct NetSlot {
     pub active_workers: usize,
     pub degraded: bool,
     pub failed_streak: u32,
+    pub transient_streak: u32,
     pub cooldown_until: Option<Instant>,
     pub probe_in_flight: bool,
 }
@@ -91,6 +92,7 @@ impl NetScheduler {
                 active_workers: 0,
                 degraded: false,
                 failed_streak: 0,
+                transient_streak: 0,
                 cooldown_until: None,
                 probe_in_flight: false,
             })
@@ -147,6 +149,7 @@ impl NetScheduler {
                     slot.generation = cur_gen;
                     slot.degraded = false;
                     slot.failed_streak = 0;
+                    slot.transient_streak = 0;
                     slot.cooldown_until = None;
                     slot.probe_in_flight = false;
                 }
@@ -159,6 +162,7 @@ impl NetScheduler {
                     active_workers: 0,
                     degraded: false,
                     failed_streak: 0,
+                    transient_streak: 0,
                     cooldown_until: None,
                     probe_in_flight: false,
                 });
@@ -210,9 +214,45 @@ impl NetScheduler {
                 if succeeded {
                     slot.degraded = false;
                     slot.failed_streak = 0;
+                    slot.transient_streak = 0;
                     slot.cooldown_until = None;
                 }
             }
+        }
+    }
+
+    /// Marks an interface healthy immediately when a live worker delivers bytes on it.
+    pub fn mark_healthy(&mut self, iface_id: &str) {
+        if let Some(slot) = self.slots.iter_mut().find(|s| s.id == iface_id) {
+            slot.degraded = false;
+            slot.failed_streak = 0;
+            slot.transient_streak = 0;
+            slot.cooldown_until = None;
+            slot.probe_in_flight = false;
+        }
+    }
+
+    /// Returns the ID of a healthy interface holding disproportionately many workers while another
+    /// healthy interface is starved (`max > min + 1`), so an excess worker can rebalance cleanly.
+    pub fn overloaded_iface(&self) -> Option<String> {
+        let mut healthy = self.slots.iter().filter(|s| !s.degraded);
+        let first = healthy.next()?;
+        let mut min_w = first.active_workers;
+        let mut max_slot = first;
+        let mut count = 1usize;
+        for s in healthy {
+            count += 1;
+            if s.active_workers < min_w {
+                min_w = s.active_workers;
+            }
+            if s.active_workers > max_slot.active_workers {
+                max_slot = s;
+            }
+        }
+        if count >= 2 && max_slot.active_workers > min_w + 1 {
+            Some(max_slot.id.clone())
+        } else {
+            None
         }
     }
 
@@ -241,7 +281,11 @@ impl NetScheduler {
         if self.is_worker_stale(worker) {
             return WorkerErrorAction::NetworkChangedReclaim;
         }
-        if !retryable {
+        let slot_id = self.workers.get(&worker).and_then(|(id, _)| id.clone());
+        let other_healthy = slot_id
+            .as_deref()
+            .is_some_and(|id| self.has_other_healthy(id));
+        if !retryable && !other_healthy {
             return WorkerErrorAction::PropagateFatal;
         }
         if self.slots.is_empty() {
@@ -252,19 +296,31 @@ impl NetScheduler {
             };
         }
 
-        let Some((Some(id), _)) = self.workers.get(&worker).cloned() else {
+        let Some(id) = slot_id else {
             return WorkerErrorAction::GlobalRetry;
         };
 
-        if self.has_other_healthy(&id) {
+        if other_healthy {
             if let Some(slot) = self.slots.iter_mut().find(|s| s.id == id) {
-                slot.degraded = true;
-                slot.failed_streak = slot.failed_streak.saturating_add(1);
-                let shift = slot.failed_streak.saturating_sub(1).min(4);
-                let backoff = MIN_PROBE_BACKOFF
-                    .saturating_mul(1u32 << shift)
-                    .min(MAX_PROBE_BACKOFF);
-                slot.cooldown_until = Some(now + backoff);
+                let other_active = slot.active_workers.saturating_sub(1);
+                if retryable {
+                    slot.transient_streak = slot.transient_streak.saturating_add(1);
+                } else {
+                    slot.transient_streak = 0;
+                }
+                // Degrade an adapter immediately on non-retryable per-IP failures (e.g. 403),
+                // or when its lone worker failed / 3+ consecutive transient glitches occurred.
+                if !retryable || other_active == 0 || slot.transient_streak >= 3 {
+                    slot.degraded = true;
+                    slot.failed_streak = slot
+                        .failed_streak
+                        .saturating_add(if retryable { 1 } else { 3 });
+                    let shift = slot.failed_streak.saturating_sub(1).min(4);
+                    let backoff = MIN_PROBE_BACKOFF
+                        .saturating_mul(1u32 << shift)
+                        .min(MAX_PROBE_BACKOFF);
+                    slot.cooldown_until = Some(now + backoff);
+                }
             }
             return WorkerErrorAction::ReclaimAndFailover;
         }
@@ -374,6 +430,7 @@ mod tests {
                     kind: InterfaceKind::Ethernet,
                     ipv4: vec![Ipv4Addr::new(10, 0, 0, 1)],
                     ipv6: vec![],
+                    dns_servers: Vec::new(),
                     if_index_v4: 1,
                     if_index_v6: 0,
                     has_gateway: true,
@@ -420,5 +477,52 @@ mod tests {
                 generation: 1
             }
         );
+    }
+
+    #[test]
+    fn concurrent_sibling_workers_survive_single_transient_glitch_and_recover() {
+        let mon = NetworkMonitor::new();
+        let snap = make_snap(&["eth0", "wlan0"]);
+        let mut pool = NetScheduler::new(&snap, &mon, false);
+        let now = Instant::now();
+        pool.register_worker(0, Some("eth0".into()), 1);
+        pool.register_worker(1, Some("wlan0".into()), 1);
+        pool.register_worker(2, Some("wlan0".into()), 1);
+
+        // One stream on wlan0 fails while another stream on wlan0 is still active: stay healthy.
+        let a1 = pool.classify_error(1, true, now);
+        assert_eq!(a1, WorkerErrorAction::ReclaimAndFailover);
+        pool.finish_worker(1, false);
+        assert!(!pool.slots[1].degraded);
+
+        // Once 3 consecutive transient errors hit wlan0, degrade it, then recover via mark_healthy.
+        pool.register_worker(3, Some("wlan0".into()), 1);
+        pool.register_worker(4, Some("wlan0".into()), 1);
+        pool.classify_error(2, true, now);
+        pool.finish_worker(2, false);
+        assert!(!pool.slots[1].degraded);
+
+        pool.classify_error(3, true, now);
+        pool.finish_worker(3, false);
+        assert!(pool.slots[1].degraded);
+
+        pool.mark_healthy("wlan0");
+        assert!(!pool.slots[1].degraded);
+    }
+
+    #[test]
+    fn overloaded_iface_triggers_rebalance_when_starved_healthy_adapter_exists() {
+        let mon = NetworkMonitor::new();
+        let snap = make_snap(&["eth0", "wlan0"]);
+        let mut pool = NetScheduler::new(&snap, &mon, false);
+        pool.register_worker(0, Some("eth0".into()), 1);
+        pool.register_worker(1, Some("eth0".into()), 1);
+        pool.register_worker(2, Some("eth0".into()), 1);
+        assert_eq!(pool.overloaded_iface().as_deref(), Some("eth0"));
+
+        pool.register_worker(3, Some("wlan0".into()), 1);
+        assert_eq!(pool.overloaded_iface().as_deref(), Some("eth0"));
+        pool.register_worker(4, Some("wlan0".into()), 1);
+        assert_eq!(pool.overloaded_iface(), None);
     }
 }

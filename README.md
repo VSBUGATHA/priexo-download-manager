@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/VSBUGATHA/priexo-download-manager/releases/latest"><img alt="Release v1.0.0" src="https://img.shields.io/badge/release-v1.0.0-6461f2?style=flat-square"></a>
+  <a href="https://github.com/VSBUGATHA/priexo-download-manager/releases/latest"><img alt="Release v1.0.1" src="https://img.shields.io/badge/release-v1.0.1-6461f2?style=flat-square"></a>
   <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/license-MIT-3dd68c?style=flat-square"></a>
   <img alt="Platform" src="https://img.shields.io/badge/Windows%2010%2F11-x64-5fb4ff?style=flat-square">
   <img alt="Multi-Network" src="https://img.shields.io/badge/Multi--Network-Wi--Fi%20%2B%20Mobile%20%2B%20Ethernet-2ed3a9?style=flat-square">
@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/VSBUGATHA/priexo-download-manager/releases/latest"><b>⬇ Download v1.0.0 (Windows x64)</b></a> ·
+  <a href="https://github.com/VSBUGATHA/priexo-download-manager/releases/latest"><b>⬇ Download v1.0.1 (Windows x64)</b></a> ·
   <a href="https://vsbugatha.github.io/priexo-download-manager/"><b>🎬 Interactive Presentation</b></a> ·
   <a href="#-multi-network-connection-aggregation"><b>Multi-Network Bonding</b></a> ·
   <a href="#-universal-video--audio-downloading"><b>Video Links &amp; YouTube</b></a> ·
@@ -27,7 +27,7 @@
 
 ---
 
-**Priexo Download Manager** (`Priexo Download Manager_1.0.0_x64-setup.exe`) is a free, open-source download accelerator engineered to break single-connection and single-network bottlenecks. Built on a high-performance Rust engine (`priexo-engine`, `priexo-core`, `priexo-video`) and an Iridescent Liquid Glass React + Tauri desktop shell, it lets you **download video from almost any link—including YouTube—** while **combining multiple active network adapters (Wi-Fi, mobile data via USB tethering/broadband, and Ethernet)** into one unified download pipeline.
+**Priexo Download Manager** (`Priexo Download Manager_1.0.1_x64-setup.exe`) is a free, open-source download accelerator engineered to break single-connection and single-network bottlenecks. Built on a high-performance Rust engine (`priexo-engine`, `priexo-core`, `priexo-video`) and an Iridescent Liquid Glass React + Tauri desktop shell, it lets you **download video from almost any link—including YouTube—** while **combining multiple active network adapters (Wi-Fi, mobile data via USB tethering/broadband, and Ethernet)** into one unified download pipeline.
 
 Free, open source (MIT License), no ads, no accounts, no telemetry.
 
@@ -79,22 +79,24 @@ Paste any video link—or let the browser extension detect embedded media on the
 
 ---
 
-## ⬇ Download & Verification (v1.0.0)
+## ⬇ Download & Verification (v1.0.1)
 
-Get the Windows x64 installer and complete source archive from **[Releases → v1.0.0](https://github.com/VSBUGATHA/priexo-download-manager/releases/latest)**:
+Get the Windows x64 installer and complete source archive from **[Releases → v1.0.1](https://github.com/VSBUGATHA/priexo-download-manager/releases/latest)**:
 
 | Artifact | Platform | Size | SHA-256 |
 |---|---|---|---|
-| `Priexo.Download.Manager_1.0.0_x64-setup.exe` | Windows 10 / 11 (x64 NSIS Installer) | 13.2 MB (`13,848,668` bytes) | `E34E7A85D53545B015FBF0B15EE217A1CE64B3B30546EEE9FE2CC0C4709D9621` |
-| `priexo-download-manager-1.0.0-source.zip` | Full Rust + React + Tauri + Extension Source | 10.6 MB (`11,144,478` bytes) | `7B586EA57D4A01901EA3E5282426E173CFC2EFAE9FDA634820296015C059D0AA` |
+| `Priexo.Download.Manager_1.0.1_x64-setup.exe` | Windows 10 / 11 (x64 NSIS Installer) | 13.23 MB (`13,871,891` bytes) | `59B7D1922200B29DA2D6978153D40C235496C08C845BC5911530F334F4E623CD` |
+| `priexo-download-manager-1.0.1-source.zip` | Full Rust + React + Tauri + Extension Source | Source archive | Listed in the [v1.0.1 release notes](https://github.com/VSBUGATHA/priexo-download-manager/releases/tag/v1.0.1) |
 
 Verify on Windows PowerShell before running:
 
 ```powershell
-Get-FileHash ".\Priexo Download Manager_1.0.0_x64-setup.exe" -Algorithm SHA256
+Get-FileHash ".\Priexo Download Manager_1.0.1_x64-setup.exe" -Algorithm SHA256
 ```
 
-> **Windows SmartScreen note:** The open-source v1.0.0 setup binary is not EV code-signed. If SmartScreen prompts on first launch, choose **More info → Run anyway**, or build directly from source using [BUILD.md](BUILD.md).
+> **What's fixed in v1.0.1:** Multi-network Wi-Fi + Ethernet/USB reliability overhaul—per-adapter UDP DNS resolution & interleaved IPv4/IPv6 failover (`network.rs`), sibling glitch tolerance & live degraded recovery + worker rebalancing (`net_pool.rs`, `supervisor.rs`), per-IP `403` isolation, non-resumable (`200 OK`) failover reset & single-stream UI indicators (`Networks.tsx`, `DetailsWindow.tsx`), dynamic HLS/DASH interface refresh (`media/mod.rs`), and bounded overlap checks.
+
+> **Windows SmartScreen note:** The open-source v1.0.1 setup binary is not EV code-signed. If SmartScreen prompts on first launch, choose **More info → Run anyway**, or build directly from source using [BUILD.md](BUILD.md).
 
 ---
 

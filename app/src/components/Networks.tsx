@@ -597,6 +597,8 @@ export function NetworkBreakdown({
     );
   };
 
+  const singleStreamOnly = item.kind !== "torrent" && item.resumable === false;
+  const disconnectedCustom = item.kind !== "torrent" && enabledIds.length === 0 && rows.length > 0;
   const streamValue = item.connectionsPerNetwork ?? 0;
   const setStreams = (val: number) => {
     void attempt(
@@ -682,6 +684,17 @@ export function NetworkBreakdown({
         </div>
       )}
 
+      {(singleStreamOnly || disconnectedCustom) && (
+        <div className="banner banner--warn" style={{ marginBottom: 8, padding: "8px 12px", fontSize: 12 }}>
+          <Icon name="warning" size={14} />
+          <span>
+            {disconnectedCustom
+              ? t("Selected network disconnected — pick an active network below to continue")
+              : t("The server does not support ranges: one connection, restarts from zero if interrupted")}
+          </span>
+        </div>
+      )}
+
       <div className="nettable" role="table" aria-label={t("Download networks")}>
         <div className="nettable__head" role="row">
           <span role="columnheader">{t("Network")}</span>
@@ -716,6 +729,13 @@ export function NetworkBreakdown({
                     title={t("{count} peers", { count: r.enabled ? r.activeConnections : 0 })}
                   >
                     {t("{count} peers", { count: r.enabled ? r.activeConnections : 0 })}
+                  </span>
+                ) : singleStreamOnly ? (
+                  <span
+                    className={`nettable__peerpill tnum${r.enabled && r.activeConnections > 0 ? " is-live" : ""}`}
+                    title={t("The server does not support ranges: one connection, restarts from zero if interrupted")}
+                  >
+                    {t("{count} streams", { count: r.enabled && r.activeConnections > 0 ? 1 : 0 })}
                   </span>
                 ) : (
                   <select

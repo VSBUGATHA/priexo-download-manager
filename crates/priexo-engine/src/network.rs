@@ -34,6 +34,13 @@ const HAPPY_EYEBALLS_STAGGER: Duration = Duration::from_millis(250);
 /// Socket buffer size used by the local loopback SOCKS5h bridge.
 const BRIDGE_COPY_BUF: usize = 256 * 1024;
 
+/// Maximum wait for the local SOCKS5 greeting/header on a bridge socket.
+const SOCKS5_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Timeout and cache TTL for per-interface UDP DNS resolution.
+const IFACE_DNS_TIMEOUT: Duration = Duration::from_millis(1200);
+const IFACE_DNS_CACHE_TTL: Duration = Duration::from_secs(30);
+
 /// Fast outgoing peer dial timeout (matches BitTorrent fast-failover behavior).
 const BALANCER_PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -122,6 +129,8 @@ pub(crate) struct NetInterface {
     pub ipv4: Vec<Ipv4Addr>,
     /// Usable unicast IPv6 addresses on this adapter.
     pub ipv6: Vec<Ipv6Addr>,
+    /// Adapter-specific recursive DNS servers learned from the OS (empty on Unix/synthetic tests).
+    pub dns_servers: Vec<IpAddr>,
     /// IPv4 interface index (`0` if unavailable or synthetic).
     pub if_index_v4: u32,
     /// IPv6 interface index (`0` if unavailable or synthetic).
@@ -241,12 +250,15 @@ struct BridgeHandle {
     cancel: CancellationToken,
 }
 
+type DnsCache = Arc<Mutex<HashMap<(String, String), (Instant, Vec<IpAddr>)>>>;
+
 /// Live network monitor and per-interface loopback SOCKS5h bridge manager shared by an `Engine`.
 pub(crate) struct NetworkMonitor {
     tx: watch::Sender<NetworkSnapshot>,
     rx: watch::Receiver<NetworkSnapshot>,
     override_ifaces: Arc<RwLock<Option<Vec<NetInterface>>>>,
     route_cache: Arc<Mutex<HashMap<RouteCacheKey, RouteEntry>>>,
+    dns_cache: DnsCache,
     bridges: Arc<tokio::sync::Mutex<HashMap<String, BridgeHandle>>>,
     if_generations: Arc<Mutex<HashMap<String, (u64, String)>>>,
     shutdown: CancellationToken,
@@ -277,6 +289,7 @@ impl NetworkMonitor {
             rx,
             override_ifaces: Arc::new(RwLock::new(None)),
             route_cache: Arc::new(Mutex::new(HashMap::new())),
+            dns_cache: Arc::new(Mutex::new(HashMap::new())),
             bridges: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             if_generations: Arc::new(Mutex::new(gens)),
             shutdown: CancellationToken::new(),
@@ -421,9 +434,10 @@ impl NetworkMonitor {
 
         let iface_clone = iface.clone();
         let route_cache = Arc::clone(&self.route_cache);
+        let dns_cache = Arc::clone(&self.dns_cache);
         let loop_cancel = cancel.clone();
         tokio::spawn(async move {
-            run_socks5_bridge(listener, iface_clone, route_cache, loop_cancel).await;
+            run_socks5_bridge(listener, iface_clone, route_cache, dns_cache, loop_cancel).await;
         });
 
         bridges.insert(
@@ -482,6 +496,10 @@ impl NetworkMonitor {
             {
                 let mut cache = self.route_cache.lock().expect("route cache lock poisoned");
                 cache.retain(|k, _| !changed_ids.contains(&k.iface_id));
+            }
+            {
+                let mut dns = self.dns_cache.lock().expect("dns cache lock poisoned");
+                dns.retain(|(id, _), _| !changed_ids.contains(id));
             }
         }
 
@@ -750,6 +768,19 @@ pub(crate) async fn connect_for_interface(
     cancel: &CancellationToken,
     route_cache: Option<&Arc<Mutex<HashMap<RouteCacheKey, RouteEntry>>>>,
 ) -> io::Result<TcpStream> {
+    connect_for_interface_with_dns(host, port, iface, connect_timeout, cancel, route_cache, None)
+        .await
+}
+
+async fn connect_for_interface_with_dns(
+    host: &str,
+    port: u16,
+    iface: Option<&NetInterface>,
+    connect_timeout: Duration,
+    cancel: &CancellationToken,
+    route_cache: Option<&Arc<Mutex<HashMap<RouteCacheKey, RouteEntry>>>>,
+    dns_cache: Option<&DnsCache>,
+) -> io::Result<TcpStream> {
     if cancel.is_cancelled() {
         return Err(io::Error::new(io::ErrorKind::Interrupted, "interface cancelled"));
     }
@@ -758,21 +789,7 @@ pub(crate) async fn connect_for_interface(
     let resolved: Vec<SocketAddr> = if let Ok(ip) = clean_host.parse::<IpAddr>() {
         vec![SocketAddr::new(ip, port)]
     } else {
-        tokio::select! {
-            _ = cancel.cancelled() => {
-                return Err(io::Error::new(io::ErrorKind::Interrupted, "interface cancelled"));
-            }
-            res = tokio::net::lookup_host((clean_host, port)) => {
-                let list: Vec<SocketAddr> = res?.collect();
-                if list.is_empty() {
-                    return Err(io::Error::new(
-                        io::ErrorKind::AddrNotAvailable,
-                        format!("DNS resolved no addresses for {clean_host}"),
-                    ));
-                }
-                list
-            }
-        }
+        resolve_for_interface(clean_host, port, iface, cancel, dns_cache).await?
     };
 
     let candidates = build_candidates(iface, clean_host, port, &resolved, route_cache);
@@ -803,6 +820,275 @@ pub(crate) async fn connect_for_interface(
     }
 
     Ok(stream)
+}
+
+async fn resolve_for_interface(
+    clean_host: &str,
+    port: u16,
+    iface: Option<&NetInterface>,
+    cancel: &CancellationToken,
+    dns_cache: Option<&DnsCache>,
+) -> io::Result<Vec<SocketAddr>> {
+    if let Some(iface) = iface
+        && !iface.dns_servers.is_empty()
+        && !iface.is_loopback_override()
+        && !is_loopback_host(clean_host)
+    {
+        if let Some(cache) = dns_cache {
+            let key = (iface.id.clone(), clean_host.to_ascii_lowercase());
+            let guard = cache.lock().expect("dns cache lock poisoned");
+            if let Some((at, ips)) = guard.get(&key)
+                && at.elapsed() < IFACE_DNS_CACHE_TTL
+                && !ips.is_empty()
+            {
+                return Ok(ips.iter().map(|&ip| SocketAddr::new(ip, port)).collect());
+            }
+        }
+        if let Some(ips) = dns_lookup_on_interface(clean_host, iface, cancel).await
+            && !ips.is_empty()
+        {
+            if let Some(cache) = dns_cache {
+                let key = (iface.id.clone(), clean_host.to_ascii_lowercase());
+                let mut guard = cache.lock().expect("dns cache lock poisoned");
+                if guard.len() > 512 {
+                    guard.clear();
+                }
+                guard.insert(key, (Instant::now(), ips.clone()));
+            }
+            return Ok(ips.into_iter().map(|ip| SocketAddr::new(ip, port)).collect());
+        }
+    }
+
+    tokio::select! {
+        _ = cancel.cancelled() => {
+            Err(io::Error::new(io::ErrorKind::Interrupted, "interface cancelled"))
+        }
+        res = tokio::net::lookup_host((clean_host, port)) => {
+            let list: Vec<SocketAddr> = res?.collect();
+            if list.is_empty() {
+                return Err(io::Error::new(
+                    io::ErrorKind::AddrNotAvailable,
+                    format!("DNS resolved no addresses for {clean_host}"),
+                ));
+            }
+            Ok(list)
+        }
+    }
+}
+
+fn encode_dns_query(host: &str, qtype: u16, txid: u16) -> Option<Vec<u8>> {
+    let trimmed = host.trim_end_matches('.');
+    if trimmed.is_empty() || trimmed.len() > 253 {
+        return None;
+    }
+    let mut buf = Vec::with_capacity(64);
+    buf.extend_from_slice(&txid.to_be_bytes());
+    buf.extend_from_slice(&0x0100u16.to_be_bytes()); // standard recursive query
+    buf.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT
+    buf.extend_from_slice(&0u16.to_be_bytes()); // ANCOUNT
+    buf.extend_from_slice(&0u16.to_be_bytes()); // NSCOUNT
+    buf.extend_from_slice(&0u16.to_be_bytes()); // ARCOUNT
+    for label in trimmed.split('.') {
+        let bytes = label.as_bytes();
+        if bytes.is_empty() || bytes.len() > 63 {
+            return None;
+        }
+        buf.push(bytes.len() as u8);
+        buf.extend_from_slice(bytes);
+    }
+    buf.push(0);
+    buf.extend_from_slice(&qtype.to_be_bytes());
+    buf.extend_from_slice(&1u16.to_be_bytes()); // QCLASS IN
+    Some(buf)
+}
+
+fn skip_dns_name(pkt: &[u8], mut off: usize) -> Option<usize> {
+    let mut jumps = 0usize;
+    loop {
+        if off >= pkt.len() || jumps > pkt.len() {
+            return None;
+        }
+        let len = pkt[off];
+        if (len & 0xC0) == 0xC0 {
+            return (off + 1 < pkt.len()).then_some(off + 2);
+        }
+        if (len & 0xC0) != 0 {
+            return None;
+        }
+        if len == 0 {
+            return Some(off + 1);
+        }
+        off += 1 + len as usize;
+        jumps += 1;
+    }
+}
+
+fn decode_dns_ips(pkt: &[u8], expected_txid: u16) -> Vec<IpAddr> {
+    if pkt.len() < 12 || u16::from_be_bytes([pkt[0], pkt[1]]) != expected_txid {
+        return Vec::new();
+    }
+    let flags = u16::from_be_bytes([pkt[2], pkt[3]]);
+    // Require QR=1 response and RCODE=0 (NOERROR).
+    if (flags & 0x8000) == 0 || (flags & 0x000F) != 0 {
+        return Vec::new();
+    }
+    let qdcount = u16::from_be_bytes([pkt[4], pkt[5]]);
+    let ancount = u16::from_be_bytes([pkt[6], pkt[7]]);
+    let mut off = 12usize;
+    for _ in 0..qdcount {
+        let Some(next) = skip_dns_name(pkt, off) else {
+            return Vec::new();
+        };
+        if next + 4 > pkt.len() {
+            return Vec::new();
+        }
+        off = next + 4;
+    }
+    let mut out = Vec::new();
+    for _ in 0..ancount {
+        let Some(next) = skip_dns_name(pkt, off) else {
+            break;
+        };
+        if next + 10 > pkt.len() {
+            break;
+        }
+        let rtype = u16::from_be_bytes([pkt[next], pkt[next + 1]]);
+        let rclass = u16::from_be_bytes([pkt[next + 2], pkt[next + 3]]);
+        let rdlen = u16::from_be_bytes([pkt[next + 8], pkt[next + 9]]) as usize;
+        let rdata = next + 10;
+        if rdata + rdlen > pkt.len() {
+            break;
+        }
+        if rclass == 1 {
+            if rtype == 1 && rdlen == 4 {
+                let ip = Ipv4Addr::new(pkt[rdata], pkt[rdata + 1], pkt[rdata + 2], pkt[rdata + 3]);
+                if is_usable_ipv4(ip) {
+                    let addr = IpAddr::V4(ip);
+                    if !out.contains(&addr) {
+                        out.push(addr);
+                    }
+                }
+            } else if rtype == 28 && rdlen == 16 {
+                let mut raw = [0u8; 16];
+                raw.copy_from_slice(&pkt[rdata..rdata + 16]);
+                let ip = Ipv6Addr::from(raw);
+                if is_usable_ipv6(ip) {
+                    let addr = IpAddr::V6(ip);
+                    if !out.contains(&addr) {
+                        out.push(addr);
+                    }
+                }
+            }
+        }
+        off = rdata + rdlen;
+    }
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn query_single_dns(
+    dns_ip: IpAddr,
+    local_ip: IpAddr,
+    if_index: u32,
+    iface_name: &str,
+    host: &str,
+    qtype: u16,
+    txid: u16,
+    cancel: &CancellationToken,
+) -> Option<Vec<IpAddr>> {
+    let query = encode_dns_query(host, qtype, txid)?;
+    let domain = match dns_ip {
+        IpAddr::V4(_) => socket2::Domain::IPV4,
+        IpAddr::V6(_) => socket2::Domain::IPV6,
+    };
+    let sock = socket2::Socket::new(domain, socket2::Type::DGRAM, Some(socket2::Protocol::UDP)).ok()?;
+    sock.set_nonblocking(true).ok()?;
+    let bind_addr = SocketAddr::new(local_ip, 0);
+    sock.bind(&bind_addr.into()).ok()?;
+    if !local_ip.is_loopback() {
+        pin_socket_to_interface(&sock, local_ip, if_index, iface_name).ok()?;
+    }
+    let std_udp: std::net::UdpSocket = sock.into();
+    let udp = tokio::net::UdpSocket::from_std(std_udp).ok()?;
+    udp.connect(SocketAddr::new(dns_ip, 53)).await.ok()?;
+    udp.send(&query).await.ok()?;
+    let mut buf = [0u8; 1500];
+    let n = tokio::select! {
+        _ = cancel.cancelled() => return None,
+        r = tokio::time::timeout(IFACE_DNS_TIMEOUT, udp.recv(&mut buf)) => match r {
+            Ok(Ok(n)) => n,
+            _ => return None,
+        }
+    };
+    Some(decode_dns_ips(&buf[..n], txid))
+}
+
+async fn dns_lookup_on_interface(
+    host: &str,
+    iface: &NetInterface,
+    cancel: &CancellationToken,
+) -> Option<Vec<IpAddr>> {
+    // Pick the first compatible (DNS server, local source IP, interface index) pair(s).
+    let target = iface.dns_servers.iter().find_map(|&dns| match dns {
+        IpAddr::V4(_) => iface
+            .ipv4
+            .first()
+            .map(|&v4| (dns, IpAddr::V4(v4), iface.if_index_v4)),
+        IpAddr::V6(_) => iface
+            .ipv6
+            .first()
+            .map(|&v6| (dns, IpAddr::V6(v6), iface.if_index_v6)),
+    })?;
+    let (dns_ip, local_ip, if_index) = target;
+    let base_txid = fastrand::u16(..);
+    let mut ips = Vec::new();
+    if !iface.ipv4.is_empty() && !iface.ipv6.is_empty() {
+        let (r4, r6) = tokio::join!(
+            query_single_dns(dns_ip, local_ip, if_index, &iface.name, host, 1, base_txid, cancel),
+            query_single_dns(
+                dns_ip,
+                local_ip,
+                if_index,
+                &iface.name,
+                host,
+                28,
+                base_txid.wrapping_add(1),
+                cancel
+            ),
+        );
+        let v4 = r4.unwrap_or_default();
+        let v6 = r6.unwrap_or_default();
+        for i in 0..v4.len().max(v6.len()) {
+            if let Some(&a) = v4.get(i) {
+                ips.push(a);
+            }
+            if let Some(&b) = v6.get(i) {
+                ips.push(b);
+            }
+        }
+    } else if !iface.ipv4.is_empty() {
+        if let Some(v4) =
+            query_single_dns(dns_ip, local_ip, if_index, &iface.name, host, 1, base_txid, cancel)
+                .await
+        {
+            ips.extend(v4);
+        }
+    } else if !iface.ipv6.is_empty()
+        && let Some(v6) = query_single_dns(
+            dns_ip,
+            local_ip,
+            if_index,
+            &iface.name,
+            host,
+            28,
+            base_txid.wrapping_add(1),
+            cancel,
+        )
+        .await
+    {
+        ips.extend(v6);
+    }
+    (!ips.is_empty()).then_some(ips)
 }
 
 fn build_candidates(
@@ -840,12 +1126,13 @@ fn build_candidates(
             .collect();
     }
 
-    let mut pairs = Vec::new();
+    let mut v4_pairs = Vec::new();
+    let mut v6_pairs = Vec::new();
     for &remote in resolved {
         match remote.ip() {
             IpAddr::V4(_) => {
                 for &v4 in &iface.ipv4 {
-                    pairs.push(ConnectCandidate {
+                    v4_pairs.push(ConnectCandidate {
                         local: Some(IpAddr::V4(v4)),
                         if_index: if v4.is_loopback() { 0 } else { iface.if_index_v4 },
                         remote,
@@ -854,13 +1141,23 @@ fn build_candidates(
             }
             IpAddr::V6(_) => {
                 for &v6 in &iface.ipv6 {
-                    pairs.push(ConnectCandidate {
+                    v6_pairs.push(ConnectCandidate {
                         local: Some(IpAddr::V6(v6)),
                         if_index: if v6.is_loopback() { 0 } else { iface.if_index_v6 },
                         remote,
                     });
                 }
             }
+        }
+    }
+    // Interleave IPv4 and IPv6 routes so slow/broken IPv6 never blocks IPv4 behind multiple AAAA retries.
+    let mut pairs = Vec::with_capacity(v4_pairs.len() + v6_pairs.len());
+    for i in 0..v4_pairs.len().max(v6_pairs.len()) {
+        if let Some(c) = v4_pairs.get(i).copied() {
+            pairs.push(c);
+        }
+        if let Some(c) = v6_pairs.get(i).copied() {
+            pairs.push(c);
         }
     }
 
@@ -1108,6 +1405,7 @@ async fn run_socks5_bridge(
     listener: TcpListener,
     iface: NetInterface,
     route_cache: Arc<Mutex<HashMap<RouteCacheKey, RouteEntry>>>,
+    dns_cache: DnsCache,
     cancel: CancellationToken,
 ) {
     loop {
@@ -1120,15 +1418,22 @@ async fn run_socks5_bridge(
         };
         let iface = iface.clone();
         let cache = Arc::clone(&route_cache);
+        let dns = Arc::clone(&dns_cache);
         let conn_cancel = cancel.child_token();
         tokio::spawn(async move {
             let _ = stream.set_nodelay(true);
-            let _ = handle_socks5_client(stream, iface, cache, conn_cancel).await;
+            let _ = handle_socks5_client(stream, iface, cache, dns, conn_cancel).await;
         });
     }
 }
 
 async fn read_socks5_request(client: &mut TcpStream) -> io::Result<(String, u16)> {
+    tokio::time::timeout(SOCKS5_HANDSHAKE_TIMEOUT, read_socks5_request_inner(client))
+        .await
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "socks5 handshake timed out"))?
+}
+
+async fn read_socks5_request_inner(client: &mut TcpStream) -> io::Result<(String, u16)> {
     let mut greeting = [0u8; 2];
     client.read_exact(&mut greeting).await?;
     if greeting[0] != 0x05 {
@@ -1190,12 +1495,10 @@ async fn read_socks5_request(client: &mut TcpStream) -> io::Result<(String, u16)
 }
 
 async fn write_socks5_error(client: &mut TcpStream, err: &io::Error) {
-    let rep = if err.kind() == io::ErrorKind::ConnectionRefused {
-        0x05
-    } else if err.kind() == io::ErrorKind::AddrNotAvailable {
-        0x04
-    } else {
-        0x03
+    let rep = match err.kind() {
+        io::ErrorKind::ConnectionRefused => 0x05,
+        io::ErrorKind::AddrNotAvailable | io::ErrorKind::TimedOut => 0x04,
+        _ => 0x03,
     };
     let _ = client
         .write_all(&[0x05, rep, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
@@ -1212,17 +1515,19 @@ async fn handle_socks5_client(
     mut client: TcpStream,
     iface: NetInterface,
     route_cache: Arc<Mutex<HashMap<RouteCacheKey, RouteEntry>>>,
+    dns_cache: DnsCache,
     cancel: CancellationToken,
 ) -> io::Result<()> {
     let (host, port) = read_socks5_request(&mut client).await?;
 
-    let mut remote = match connect_for_interface(
+    let mut remote = match connect_for_interface_with_dns(
         &host,
         port,
         Some(&iface),
         Duration::from_secs(15),
         &cancel,
         Some(&route_cache),
+        Some(&dns_cache),
     )
     .await
     {
@@ -1543,13 +1848,14 @@ async fn handle_balancer_client(
             counter: Arc::clone(&st.dialling),
         };
         st.note_dial_attempt();
-        let res = connect_for_interface(
+        let res = connect_for_interface_with_dns(
             &host,
             port,
             Some(&cand),
             connect_timeout,
             &cancel,
             Some(&state.monitor.route_cache),
+            Some(&state.monitor.dns_cache),
         )
         .await;
         drop(dial_guard);
@@ -1698,7 +2004,14 @@ fn win_registry_proxy_enabled() -> bool {
             &raw mut bsz,
         )
     };
-    rc2 == 0 && bsz > 2
+    if rc2 != 0 || bsz <= 2 {
+        return false;
+    }
+    let u16_len = (bsz as usize / 2).min(buf.len());
+    !String::from_utf16_lossy(&buf[..u16_len])
+        .trim_matches('\0')
+        .trim()
+        .is_empty()
 }
 
 /// Discovers active, usable non-loopback network interfaces on the current host.
@@ -1722,9 +2035,21 @@ fn is_usable_ipv4(ip: Ipv4Addr) -> bool {
 }
 
 fn is_usable_ipv6(ip: Ipv6Addr) -> bool {
-    let seg0 = ip.segments()[0];
+    let segs = ip.segments();
+    let seg0 = segs[0];
     let link_local = (seg0 & 0xffc0) == 0xfe80;
-    !ip.is_unspecified() && !ip.is_loopback() && !link_local && !ip.is_multicast()
+    let site_local = (seg0 & 0xffc0) == 0xfec0;
+    let ula = (seg0 & 0xfe00) == 0xfc00;
+    let teredo = seg0 == 0x2001 && segs[1] == 0;
+    let six_to_four = seg0 == 0x2002;
+    !ip.is_unspecified()
+        && !ip.is_loopback()
+        && !link_local
+        && !site_local
+        && !ula
+        && !teredo
+        && !six_to_four
+        && !ip.is_multicast()
 }
 
 fn classify_interface(name: &str, desc: &str, is_wifi: bool, is_ethernet: bool) -> InterfaceKind {
@@ -1772,6 +2097,24 @@ fn finalize_interface_list(mut raw: Vec<NetInterface>) -> Vec<NetInterface> {
 }
 
 #[cfg(windows)]
+unsafe fn sockaddr_to_ip(ptr: *const windows_sys::Win32::Networking::WinSock::SOCKADDR) -> Option<IpAddr> {
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, AF_INET6, SOCKADDR_IN, SOCKADDR_IN6};
+    if ptr.is_null() {
+        return None;
+    }
+    let sa = unsafe { &*ptr };
+    if sa.sa_family == AF_INET {
+        let sin = unsafe { &*ptr.cast::<SOCKADDR_IN>() };
+        Some(IpAddr::V4(Ipv4Addr::from(u32::from_be(unsafe { sin.sin_addr.S_un.S_addr }))))
+    } else if sa.sa_family == AF_INET6 {
+        let sin6 = unsafe { &*ptr.cast::<SOCKADDR_IN6>() };
+        Some(IpAddr::V6(Ipv6Addr::from(unsafe { sin6.sin6_addr.u.Byte })))
+    } else {
+        None
+    }
+}
+
+#[cfg(windows)]
 fn list_windows_interfaces() -> Vec<NetInterface> {
     use windows_sys::Win32::Foundation::{ERROR_BUFFER_OVERFLOW, NO_ERROR};
     use windows_sys::Win32::NetworkManagement::IpHelper::{
@@ -1779,9 +2122,7 @@ fn list_windows_interfaces() -> Vec<NetInterface> {
         IF_TYPE_IEEE80211, IF_TYPE_SOFTWARE_LOOPBACK, IP_ADAPTER_ADDRESSES_LH,
     };
     use windows_sys::Win32::NetworkManagement::Ndis::IfOperStatusUp;
-    use windows_sys::Win32::Networking::WinSock::{
-        AF_INET, AF_INET6, AF_UNSPEC, IpDadStateInvalid, SOCKADDR_IN, SOCKADDR_IN6,
-    };
+    use windows_sys::Win32::Networking::WinSock::{AF_UNSPEC, IpDadStateInvalid};
 
     let mut len: u32 = 32 * 1024;
     let mut words: Vec<u64> = Vec::new();
@@ -1832,30 +2173,66 @@ fn list_windows_interfaces() -> Vec<NetInterface> {
             while !ua.is_null() {
                 let entry = &*ua;
                 ua = entry.Next;
-                if entry.DadState == IpDadStateInvalid || entry.Address.lpSockaddr.is_null() {
+                if entry.DadState == IpDadStateInvalid {
                     continue;
                 }
-                let sa = &*entry.Address.lpSockaddr;
-                if sa.sa_family == AF_INET {
-                    let sin = &*entry.Address.lpSockaddr.cast::<SOCKADDR_IN>();
-                    let ip = Ipv4Addr::from(u32::from_be(sin.sin_addr.S_un.S_addr));
-                    if is_usable_ipv4(ip) && !ipv4.contains(&ip) {
+                match sockaddr_to_ip(entry.Address.lpSockaddr) {
+                    Some(IpAddr::V4(ip)) if is_usable_ipv4(ip) && !ipv4.contains(&ip) => {
                         ipv4.push(ip);
                     }
-                } else if sa.sa_family == AF_INET6 {
-                    let sin6 = &*entry.Address.lpSockaddr.cast::<SOCKADDR_IN6>();
-                    let ip = Ipv6Addr::from(sin6.sin6_addr.u.Byte);
-                    if is_usable_ipv6(ip) && !ipv6.contains(&ip) {
+                    Some(IpAddr::V6(ip)) if is_usable_ipv6(ip) && !ipv6.contains(&ip) => {
                         ipv6.push(ip);
                     }
+                    _ => {}
                 }
+            }
+
+            let mut has_v4_gw = false;
+            let mut has_v6_gw = false;
+            let mut gw = ad.FirstGatewayAddress;
+            while !gw.is_null() {
+                let entry = &*gw;
+                gw = entry.Next;
+                match sockaddr_to_ip(entry.Address.lpSockaddr) {
+                    Some(IpAddr::V4(_)) => has_v4_gw = true,
+                    Some(IpAddr::V6(_)) => has_v6_gw = true,
+                    None => {}
+                }
+            }
+            let has_gateway = has_v4_gw || has_v6_gw || !ad.FirstGatewayAddress.is_null();
+
+            // Do not attempt external IPv6 routes on an adapter that only advertises an IPv4
+            // default gateway (prevents broken ULA/stale IPv6 prefixes from stalling Happy Eyeballs).
+            if has_v4_gw && !has_v6_gw && !ipv4.is_empty() {
+                ipv6.clear();
             }
 
             if ipv4.is_empty() && ipv6.is_empty() {
                 continue;
             }
 
-            let has_gateway = !ad.FirstGatewayAddress.is_null();
+            let mut dns_servers = Vec::new();
+            let mut dns = ad.FirstDnsServerAddress;
+            while !dns.is_null() {
+                let entry = &*dns;
+                dns = entry.Next;
+                match sockaddr_to_ip(entry.Address.lpSockaddr) {
+                    Some(IpAddr::V4(ip)) if !ip.is_unspecified() && !ip.is_multicast() => {
+                        let addr = IpAddr::V4(ip);
+                        if !dns_servers.contains(&addr) {
+                            dns_servers.push(addr);
+                        }
+                    }
+                    Some(IpAddr::V6(ip)) if is_usable_ipv6(ip) => {
+                        let addr = IpAddr::V6(ip);
+                        if !dns_servers.contains(&addr) {
+                            dns_servers.push(addr);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
             let kind = classify_interface(
                 &name,
                 &desc,
@@ -1869,6 +2246,7 @@ fn list_windows_interfaces() -> Vec<NetInterface> {
                 kind,
                 ipv4,
                 ipv6,
+                dns_servers,
                 if_index_v4,
                 if_index_v6,
                 has_gateway,
@@ -1951,6 +2329,7 @@ fn list_unix_interfaces() -> Vec<NetInterface> {
                         ),
                         ipv4: Vec::new(),
                         ipv6: Vec::new(),
+                        dns_servers: Vec::new(),
                         if_index_v4: idx,
                         if_index_v6: idx,
                         has_gateway: false,
@@ -1974,6 +2353,7 @@ fn list_unix_interfaces() -> Vec<NetInterface> {
                         ),
                         ipv4: Vec::new(),
                         ipv6: Vec::new(),
+                        dns_servers: Vec::new(),
                         if_index_v4: idx,
                         if_index_v6: idx,
                         has_gateway: false,
@@ -2001,10 +2381,68 @@ mod tests {
             kind: InterfaceKind::Ethernet,
             ipv4: v4,
             ipv6: Vec::new(),
+            dns_servers: Vec::new(),
             if_index_v4: 10,
             if_index_v6: 0,
             has_gateway: gw,
         }
+    }
+
+    #[test]
+    fn ipv6_filter_rejects_ula_teredo_6to4_and_allows_global() {
+        assert!(!is_usable_ipv6("fe80::1".parse().unwrap()));
+        assert!(!is_usable_ipv6("fd00::1".parse().unwrap()));
+        assert!(!is_usable_ipv6("fc12::1".parse().unwrap()));
+        assert!(!is_usable_ipv6("2001:0:4136:e378::1".parse().unwrap()));
+        assert!(!is_usable_ipv6("2002:c000:0204::1".parse().unwrap()));
+        assert!(is_usable_ipv6("2404:6800:4007::2001".parse().unwrap()));
+    }
+
+    #[test]
+    fn build_candidates_interleaves_ipv4_and_ipv6() {
+        let iface = NetInterface {
+            id: "wifi".into(),
+            name: "Wi-Fi".into(),
+            kind: InterfaceKind::Wifi,
+            ipv4: vec![Ipv4Addr::new(192, 168, 1, 50)],
+            ipv6: vec!["2405:201::10".parse().unwrap()],
+            dns_servers: Vec::new(),
+            if_index_v4: 13,
+            if_index_v6: 13,
+            has_gateway: true,
+        };
+        let resolved = vec![
+            SocketAddr::new("2404:6800::1".parse().unwrap(), 443),
+            SocketAddr::new("2404:6800::2".parse().unwrap(), 443),
+            SocketAddr::new("142.250.1.1".parse().unwrap(), 443),
+        ];
+        let cands = build_candidates(Some(&iface), "example.com", 443, &resolved, None);
+        assert_eq!(cands.len(), 3);
+        assert!(cands[0].remote.is_ipv4());
+        assert!(cands[1].remote.is_ipv6());
+        assert!(cands[2].remote.is_ipv6());
+    }
+
+    #[test]
+    fn dns_query_encode_and_decode_extracts_a_record() {
+        let q = encode_dns_query("example.com", 1, 0x1234).unwrap();
+        assert_eq!(&q[0..2], &[0x12, 0x34]);
+        // Craft minimal valid DNS response answering 93.184.216.34 using name pointer 0xC00C.
+        let mut resp = q.clone();
+        resp[2] = 0x81;
+        resp[3] = 0x80;
+        resp[6] = 0x00;
+        resp[7] = 0x01; // ANCOUNT=1
+        resp.extend_from_slice(&[
+            0xC0, 0x0C, // pointer to QNAME at offset 12
+            0x00, 0x01, // TYPE A
+            0x00, 0x01, // CLASS IN
+            0x00, 0x00, 0x00, 0x3C, // TTL 60
+            0x00, 0x04, // RDLENGTH 4
+            93, 184, 216, 34,
+        ]);
+        let ips = decode_dns_ips(&resp, 0x1234);
+        assert_eq!(ips, vec![IpAddr::V4(Ipv4Addr::new(93, 184, 216, 34))]);
     }
 
     #[test]

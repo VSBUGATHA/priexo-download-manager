@@ -1,0 +1,212 @@
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { IconButton } from "../components/IconButton";
+import { NetworkBreakdown, networkColor, useNetworks } from "../components/Networks";
+import { useItemDetails } from "../components/useItemDetails";
+import { ConnectionLanes, FileMap, SpeedChart } from "../components/Visuals";
+import { Icon } from "../design/icons";
+import { actions } from "../lib/actions";
+import { formatBytes, formatClock, formatDate, formatDuration, formatSpeed } from "../lib/format";
+import { t, tk } from "../lib/i18n";
+import { fullPath } from "../lib/paths";
+import { progressOf, statusView } from "../lib/present";
+import { Ring } from "../lib/ring";
+import { useApp } from "../lib/store";
+import type { ItemDetails } from "../lib/types";
+import { useUi } from "../lib/ui";
+import { formatRange, ltr } from "../lib/videoPart";
+import { copyText } from "../lib/win";
+
+const TABS = [
+  { id: "connections", label: tk("Connections") },
+  { id: "speed", label: tk("Speed") },
+  { id: "info", label: tk("Info") },
+] as const;
+
+/** Collapsible pane under the list showing the focused download (C-style engineering view). */
+export function BottomPane() {
+  const open = useUi((s) => s.bottomOpen);
+  const tab = useUi((s) => s.bottomTab);
+  const height = useUi((s) => s.bottomHeight);
+  const focus = useApp((s) => s.selection[s.selection.length - 1] ?? null);
+  const item = useApp((s) => (focus ? s.items[focus] : undefined));
+  const progress = useApp((s) => (focus ? s.progress[focus] : undefined));
+  const details = useItemDetails(item && item.status !== "completed" ? focus : null, 500, open);
+
+  const startResize = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const y0 = e.clientY;
+    const h0 = height;
+    const max = Math.max(180, window.innerHeight - 320);
+    const move = (ev: PointerEvent) => useUi.getState().setBottom({ bottomHeight: Math.min(max, Math.max(150, h0 - (ev.clientY - y0))) });
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      document.body.classList.remove("is-resizing-v");
+    };
+    document.body.classList.add("is-resizing-v");
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+
+  // The pane only appears for a selection; with nothing selected the list gets the room.
+  if (!open || !item) return null;
+  return (
+    <section className="pane" aria-label={t("Selected download")}>
+      <div className="pane__resize" onPointerDown={startResize} aria-hidden="true" />
+      <div className="pane__tabs" role="tablist">
+        {TABS.map((x) => (
+          <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} className={`pane__tab${tab === x.id ? " on" : ""}`} onClick={() => useUi.getState().setBottom({ bottomTab: x.id })}>
+            {t(x.label)}
+          </button>
+        ))}
+        <span className="spacer" />
+        <span className="pane__file">
+          <span className="ellipsis">{item.fileName}</span>
+          {item.kind === "torrent" &&
+          ((progress?.status ?? item.status) === "downloading" ||
+            (progress?.status ?? item.status) === "connecting") ? (
+            <span className={`badge tnum${(progress?.connections ?? 0) > 0 ? " badge--accent" : ""}`}>
+              {t("{count} peers", { count: progress?.connections ?? 0 })}
+            </span>
+          ) : details?.segments.length ? (
+            <span className="badge badge--accent">
+              {t("{count} conn", { count: details.segments.filter((s) => s.state === "active" && s.pos < s.end).length })}
+            </span>
+          ) : null}
+        </span>
+        <IconButton icon="external" size={15} label={t("Open details window")} onClick={() => actions.details(item.id)} />
+        <IconButton icon="chevron-down" size={15} label={t("Hide pane")} onClick={() => useUi.getState().setBottom({ bottomOpen: false })} />
+      </div>
+      <div className="pane__body">
+        {tab === "connections" ? (
+          <ConnectionsTab details={details} done={item.status === "completed"} />
+        ) : tab === "speed" ? (
+          <SpeedTab details={details} id={item.id} />
+        ) : (
+          <InfoTab id={item.id} />
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ConnectionsTab({ details, done }: { details: ItemDetails | null; done: boolean }) {
+  const networks = useNetworks();
+  const progress = useApp((s) => (details ? s.progress[details.item.id] : undefined));
+  if (done) return <p className="pane__hint">{t("Download complete — no open connections.")}</p>;
+  if (!details) return <p className="pane__hint">{t("Loading…")}</p>;
+  const size = details.item.size ?? 0;
+  const unit = details.item.kind === "hls" || details.item.kind === "dash" ? "segments" : "bytes";
+  return (
+    <div className="pane__conn">
+      <div className="pane__map">
+        <span>{t("File map")}</span>
+        <FileMap segments={details.segments} size={size} unit={unit} networks={networks} />
+        {networks.length > 0 && (
+          <span className="map__legend">
+            {networks.map((n, i) => (
+              <span key={n.id} className="map__leg">
+                <span className="net-dot" style={{ background: networkColor(n.kind, n.id, i) }} aria-hidden="true" />
+                {n.name}
+              </span>
+            ))}
+          </span>
+        )}
+        <span className="tnum">{t("{count} segments", { count: details.segments.length })}</span>
+      </div>
+      <NetworkBreakdown item={details.item} details={details} progress={progress} compact />
+      <ConnectionLanes segments={details.segments} unit={unit} networks={networks} />
+    </div>
+  );
+}
+
+function SpeedTab({ details, id }: { details: ItemDetails | null; id: string }) {
+  const progress = useApp((s) => s.progress[id]);
+  const ring = useRef(new Ring(120));
+  const [, force] = useState(0);
+  // Seed with the core's history, then append live progress samples.
+  useEffect(() => {
+    ring.current = new Ring(120);
+  }, [id]);
+  useEffect(() => {
+    if (details && ring.current.size === 0) details.speedHistory.slice(-120).forEach((v) => ring.current.push(v));
+  }, [details]);
+  useEffect(() => {
+    if (progress) {
+      ring.current.push(progress.speed);
+      force((n) => n + 1);
+    }
+  }, [progress]);
+  const samples = ring.current.values();
+  const avg = samples.length ? samples.reduce((a, b) => a + b, 0) / samples.length : 0;
+  return (
+    <div className="pane__speed">
+      <SpeedChart samples={samples} height={140} />
+      <div className="sstats">
+        <Stat k={t("Now")} v={formatSpeed(progress?.speed)} />
+        <Stat k={t("Average")} v={formatSpeed(avg)} />
+        <Stat k={t("Peak")} v={formatSpeed(ring.current.max())} />
+        <Stat k={t("Time left")} v={formatDuration(progress?.etaSecs)} />
+      </div>
+    </div>
+  );
+}
+
+const Stat = ({ k, v }: { k: string; v: ReactNode }) => (
+  <div className="sstat">
+    <div className="k">{k}</div>
+    <div className="v tnum">{v}</div>
+  </div>
+);
+
+function InfoTab({ id }: { id: string }) {
+  const item = useApp((s) => s.items[id]);
+  const progress = useApp((s) => s.progress[id]);
+  const cat = useApp((s) => s.categories.find((c) => c.id === item?.category)?.name);
+  const queue = useApp((s) => s.queues.find((q) => q.id === item?.queueId)?.name);
+  if (!item) return null;
+  const p = progressOf(item, progress);
+  const rows: [string, ReactNode, string?][] = [
+    [t("Address"), item.url, item.url],
+    ...(item.finalUrl && item.finalUrl !== item.url ? ([[t("Final address"), item.finalUrl, item.finalUrl]] as [string, ReactNode, string][]) : []),
+    [t("Saved to"), fullPath(item.saveDir, item.fileName), fullPath(item.saveDir, item.fileName)],
+    ...(item.media?.section
+      ? ([[t("Part of the video"), `${ltr(formatRange(item.media.section))} · ${formatClock(item.media.section.end - item.media.section.start)}`]] as [string, ReactNode][])
+      : []),
+    [t("Status"), statusView(item, progress).detail],
+    [t("Size"), t("{done} of {total}", { done: formatBytes(p.done), total: formatBytes(p.total) })],
+    [t("Resume"), item.resumable === false ? t("Not supported — restarts from zero") : item.resumable ? t("Supported") : t("Unknown")],
+    [t("Category"), cat ?? item.category],
+    [t("Queue"), queue ?? "—"],
+    [
+      t("Connections"),
+      item.kind === "torrent" &&
+      ((progress?.status ?? item.status) === "downloading" ||
+        (progress?.status ?? item.status) === "connecting")
+        ? t("{count} peers", { count: progress?.connections ?? 0 })
+        : String(item.connections),
+    ],
+    [t("Speed limit"), item.speedLimit ? `${formatBytes(item.speedLimit)}/s` : t("None")],
+    [t("Added"), formatDate(item.addedAt)],
+    [t("Finished"), formatDate(item.finishedAt)],
+    [t("Checksum"), item.checksum || "—"],
+    ...(item.description ? ([[t("Description"), item.description]] as [string, ReactNode][]) : []),
+  ];
+  return (
+    <dl className="kv">
+      {rows.map(([k, v, copy]) => (
+        <div key={k} className="kv__row">
+          <dt>{k}</dt>
+          <dd className={copy ? "t-mono selectable" : "selectable"}>
+            {v}
+            {copy && (
+              <button type="button" className="kv__copy" aria-label={t("Copy {field}", { field: k })} data-tip={t("Copy")} onClick={() => void copyText(copy)}>
+                <Icon name="copy" size={13} />
+              </button>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
