@@ -1070,6 +1070,11 @@ function About() {
         <button type="button" className="btn btn--ghost" onClick={() => useUi.getState().openSheet({ kind: "whatsnew" })}>
           <Icon name="star" size={15} /> {t("What's new")}
         </button>
+        <button type="button" className="coffee-pill" onClick={() => useUi.getState().openDialog({ kind: "support" })}>
+          <span className="coffee-pill__cup" aria-hidden="true">&#9749;</span>
+          <span className="coffee-pill__label">Support me by buying me a coffee</span>
+          <span className="coffee-pill__heart" aria-hidden="true">&#9829;</span>
+        </button>
       </div>
       <p className="lead">{t("One beam, many rays. A fast multi-connection download manager with browser integration, video downloading, queues, a scheduler and a site grabber.")}</p>
       <p className="t-small text-tertiary">{t("Inter and JetBrains Mono are used under the SIL Open Font License. yt-dlp, ffmpeg and librqbit are separate projects under their own licenses.")}</p>

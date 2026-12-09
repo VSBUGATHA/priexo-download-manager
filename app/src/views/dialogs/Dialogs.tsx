@@ -13,6 +13,7 @@ import type { Category } from "../../lib/types";
 import { attempt, toast, useUi } from "../../lib/ui";
 import { pickFolder } from "../../lib/win";
 import { BrowserExtensionPromptDialog } from "./BrowserExtensionPrompt";
+import { SupportDialog } from "./SupportDialog";
 
 /** Renders whichever small in-window dialog is open. */
 export function Dialogs() {
@@ -27,6 +28,7 @@ export function Dialogs() {
       <SpeedLimitDialog ids={dialog?.kind === "speedLimit" ? dialog.ids : null} onClose={close} />
       <RefreshUrlDialog id={dialog?.kind === "refreshUrl" ? dialog.id : null} onClose={close} />
       <BrowserExtensionPromptDialog open={dialog?.kind === "extensionPrompt"} onClose={close} />
+      <SupportDialog open={dialog?.kind === "support"} onClose={close} />
     </>
   );
 }

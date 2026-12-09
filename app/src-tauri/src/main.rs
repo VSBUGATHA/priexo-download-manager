@@ -28,6 +28,14 @@ fn main() {
     // WEBKIT_DISABLE_DMABUF_RENDERER set by the user still applies, as for any WebKitGTK app.
     limit_malloc_arenas();
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--portable")
+        && std::env::var_os(priexo_core::paths::DATA_DIR_ENV).is_none()
+        && let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        // Safe: single-threaded startup before tokio/Core spawns worker threads.
+        unsafe { std::env::set_var(priexo_core::paths::DATA_DIR_ENV, dir.join("data")) };
+    }
     let background = args
         .iter()
         .any(|a| a == "--background" || a == "--minimized");

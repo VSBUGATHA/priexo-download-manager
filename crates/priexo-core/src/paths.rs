@@ -34,7 +34,11 @@ pub fn data_dir() -> PathBuf {
 fn portable_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
-    dir.join("portable.txt").exists().then(|| dir.join("data"))
+    let name_is_portable = exe
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .is_some_and(|s| s.to_ascii_lowercase().contains("portable"));
+    (dir.join("portable.txt").exists() || name_is_portable).then(|| dir.join("data"))
 }
 
 pub fn database_path() -> PathBuf {

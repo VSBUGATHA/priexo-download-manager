@@ -1,3 +1,9 @@
+<p align="right">
+  <a href="https://vsbugatha.github.io/priexo-download-manager/#support">
+    <img alt="Support me by buying me a coffee" src="https://img.shields.io/badge/%E2%98%95%20Support%20me%20by%20buying%20me%20a%20coffee%20%E2%99%A5-f5c451?style=for-the-badge&labelColor=261e14">
+  </a>
+</p>
+
 <p align="center">
   <img src="app-icon-256.png" width="120" alt="Priexo Download Manager">
 </p>
@@ -85,7 +91,8 @@ Get the Windows x64 installer and complete source archive from **[Releases → v
 
 | Artifact | Platform | Size | SHA-256 |
 |---|---|---|---|
-| `Priexo.Download.Manager_1.0.1_x64-setup.exe` | Windows 10 / 11 (x64 NSIS Installer) | 13.23 MB (`13,871,891` bytes) | `59B7D1922200B29DA2D6978153D40C235496C08C845BC5911530F334F4E623CD` |
+| `Priexo.Download.Manager_1.0.1_x64-setup.exe` | Windows 10 / 11 (x64 NSIS Installer) | 13.29 MB (`13,933,945` bytes) | `83A83BFEBDA3A9C2CF4AB9992177A966C059AD411F683CB2E9338E35423206D0` |
+| `Priexo.Download.Manager_1.0.1_x64-portable.exe` | Windows 10 / 11 (x64 Standalone Portable `.exe`) | 45.45 MB (`47,655,936` bytes) | `486589BDBE9FC069E9F6A4F6AC304F05538813FE6732EBF3DD36D56BCEE1702F` |
 | `priexo-download-manager-1.0.1-source.zip` | Full Rust + React + Tauri + Extension Source | Source archive | Listed in the [v1.0.1 release notes](https://github.com/VSBUGATHA/priexo-download-manager/releases/tag/v1.0.1) |
 
 Verify on Windows PowerShell before running:
@@ -119,3 +126,15 @@ See [ARCHITECTURE.md](ARCHITECTURE.md) for sequence diagrams and deep technical 
 ## 📄 License & Upstream Attribution
 
 **Priexo Download Manager** is open-source software licensed under the **[MIT License](LICENSE)** (`Copyright (c) 2026 VSBUGATHA and Priexo Download Manager contributors`, `Copyright (c) 2026 Jan Sechovec and Priexo contributors`). See [THIRD_PARTY.md](THIRD_PARTY.md) for third-party component notices (`yt-dlp`, `FFmpeg`, `Deno`, and Rust/npm dependencies).
+
+---
+
+## ☕ Support Priexo Download Manager ♥
+
+- **PayPal:** [https://www.paypal.me/bvsnarayana](https://www.paypal.me/bvsnarayana)
+
+**OR**
+
+<p>
+  <img src="assets/qr.png" width="240" alt="Scan to pay with any UPI app">
+</p>

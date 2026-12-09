@@ -19,7 +19,8 @@ export type Dialog =
   | { kind: "batch" }
   | { kind: "speedLimit"; ids: string[] }
   | { kind: "refreshUrl"; id: string }
-  | { kind: "extensionPrompt" };
+  | { kind: "extensionPrompt" }
+  | { kind: "support" };
 
 export type MenuEntry =
   | {

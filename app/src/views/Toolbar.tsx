@@ -59,6 +59,20 @@ export function Toolbar() {
       <span className="spacer" data-tauri-drag-region />
       <NetworkToolbarPill />
       <SearchBox />
+      <button
+        type="button"
+        className="coffee-pill"
+        onClick={() => ui().openDialog({ kind: "support" })}
+        data-tip="Support Priexo Download Manager (PayPal / UPI QR)"
+        aria-label="Support me by buying me a coffee"
+      >
+        <span className="coffee-pill__cup" aria-hidden="true">&#9749;</span>
+        <span className="coffee-pill__label">
+          <span className="coffee-pill__full">Support me by buying me a coffee</span>
+          <span className="coffee-pill__short">Buy me a coffee</span>
+        </span>
+        <span className="coffee-pill__heart" aria-hidden="true">&#9829;</span>
+      </button>
       {/* Without a tray icon its Quit is gone, so the window has one (#60). */}
       {noTray && <IconButton icon="power" label={t("Quit Priexo Download Manager")} onClick={() => void api.quit()} />}
       <IconButton icon="options" label={t("Settings")} kbd="Ctrl ," onClick={() => ui().openSheet({ kind: "settings" })} />
