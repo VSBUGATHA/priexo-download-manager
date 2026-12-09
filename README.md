@@ -91,8 +91,8 @@ Get the Windows x64 installer and complete source archive from **[Releases → v
 
 | Artifact | Platform | Size | SHA-256 |
 |---|---|---|---|
-| `Priexo.Download.Manager_1.0.1_x64-setup.exe` | Windows 10 / 11 (x64 NSIS Installer) | 13.29 MB (`13,933,945` bytes) | `83A83BFEBDA3A9C2CF4AB9992177A966C059AD411F683CB2E9338E35423206D0` |
-| `Priexo.Download.Manager_1.0.1_x64-portable.exe` | Windows 10 / 11 (x64 Standalone Portable `.exe`) | 45.45 MB (`47,655,936` bytes) | `486589BDBE9FC069E9F6A4F6AC304F05538813FE6732EBF3DD36D56BCEE1702F` |
+| `Priexo.Download.Manager_1.0.1_x64-setup.exe` | Windows 10 / 11 (x64 NSIS Installer) | 13.33 MB (`13,973,976` bytes) | `37D7196DF12D3F5DA759A1FB68D734E70021A790539BDF55088497181A7116BA` |
+| `Priexo.Download.Manager_1.0.1_x64-portable.exe` | Windows 10 / 11 (x64 Standalone Portable `.exe`) | 45.49 MB (`47,700,992` bytes) | `A637E2575C78870474151E5BF875D5147283C009029744C5542E86A087980F0A` |
 | `priexo-download-manager-1.0.1-source.zip` | Full Rust + React + Tauri + Extension Source | Source archive | Listed in the [v1.0.1 release notes](https://github.com/VSBUGATHA/priexo-download-manager/releases/tag/v1.0.1) |
 
 Verify on Windows PowerShell before running:
