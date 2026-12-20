@@ -39,7 +39,10 @@ export function MainWindow() {
   useEffect(() => {
     // Shown after the first paint, unless Priexo started in the background (autostart) or
     // "Start minimized" is on: then it waits in the tray.
-    const show = () => requestAnimationFrame(() => requestAnimationFrame(() => void win.show()));
+    const show = () =>
+      void win.resetMainSize(1017, 705).finally(() =>
+        requestAnimationFrame(() => requestAnimationFrame(() => void win.show())),
+      );
     api.mainWindowStartsVisible().then((visible) => visible !== false && show(), show);
   }, []);
 

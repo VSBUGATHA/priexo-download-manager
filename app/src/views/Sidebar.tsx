@@ -8,7 +8,7 @@ import { actions, patchSettings } from "../lib/actions";
 import { api, type IntegrationStatus } from "../lib/api";
 import { formatBytes, formatSpeed } from "../lib/format";
 import { t, tr } from "../lib/i18n";
-import { categoryIcon, displayName } from "../lib/present";
+import { displayName } from "../lib/present";
 import { Ring } from "../lib/ring";
 import { type AppState, counts, useApp, type View } from "../lib/store";
 import { openTools, selectedMediaPaths } from "../lib/tools";
@@ -109,16 +109,6 @@ export function Sidebar() {
     };
   }, [categories.length, queues.length, projects.length]);
 
-  const categoryMenu = (id: string) => (e: React.MouseEvent) => {
-    const cat = useApp.getState().categories.find((x) => x.id === id);
-    if (!cat) return;
-    openMenuAt({ x: e.clientX, y: e.clientY }, [
-      { label: t("Edit category…"), icon: "rename", onSelect: () => ui().openDialog({ kind: "category", category: cat }) },
-      { label: t("Open folder"), icon: "folder-open", disabled: !cat.saveDir, onSelect: () => cat.saveDir && void attempt(api.openPath(cat.saveDir)) },
-      { separator: true },
-      { label: t("Delete category"), icon: "delete", danger: true, disabled: cat.builtin, onSelect: () => void attempt(api.deleteCategory(cat.id), t("Could not delete the category")) },
-    ]);
-  };
   const queueMenu = (id: string) => (e: React.MouseEvent) => {
     const q = useApp.getState().queues.find((x) => x.id === id);
     if (!q) return;
@@ -144,18 +134,6 @@ export function Sidebar() {
         <NavItem view={{ kind: "all" }} icon="all" label={t("All downloads")} extra={<Count n={c.all} />} />
         <NavItem view={{ kind: "status", id: "unfinished" }} icon="unfinished" label={t("Unfinished")} extra={<Count n={c.unfinished} />} />
         <NavItem view={{ kind: "status", id: "finished" }} icon="finished" label={t("Finished")} extra={<Count n={c.finished} />} />
-
-        <Section title={t("Categories")} onAdd={() => ui().openDialog({ kind: "category" })} addLabel={t("New category")} />
-        {categories.map((cat) => (
-          <NavItem
-            key={cat.id}
-            view={{ kind: "category", id: cat.id }}
-            icon={categoryIcon(cat)}
-            label={displayName(cat.name)}
-            extra={<Count n={c.byCategory[cat.id] ?? 0} />}
-            onContext={categoryMenu(cat.id)}
-          />
-        ))}
 
         <Section title={t("Queues")} onAdd={() => ui().openSheet({ kind: "scheduler", queueId: "new" })} addLabel={t("New queue")} />
         {queues.map((q) => (

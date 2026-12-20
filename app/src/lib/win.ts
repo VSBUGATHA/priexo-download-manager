@@ -27,6 +27,13 @@ export const win = {
   minimize: async () => (await current())?.minimize(),
   toggleMaximize: async () => (await current())?.toggleMaximize(),
   isMaximized: async () => (await (await current())?.isMaximized()) ?? false,
+  resetMainSize: async (width: number, height: number) => {
+    const w = await current();
+    if (!w) return;
+    const { LogicalSize } = await import("@tauri-apps/api/window");
+    await w.unmaximize().catch(() => {});
+    await w.setSize(new LogicalSize(width, height)).catch(() => {});
+  },
   onResized: async (cb: () => void) => (await current())?.onResized(cb),
   setAlwaysOnTop: async (on: boolean) => (await current())?.setAlwaysOnTop(on),
 };
